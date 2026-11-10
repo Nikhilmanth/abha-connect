@@ -1,0 +1,367 @@
+// Prisma schema for "One Nation One Health Record – ABHA Integrated Platform" (ABHA Connect)
+// Configured with zero-config local SQLite for reliable offline development & testing
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = "file:./dev.db"
+}
+
+// -------------------------------------------------------------
+// USER & IDENTITY
+// -------------------------------------------------------------
+model User {
+  id                  String               @id @default(cuid())
+  email               String?              @unique
+  phone               String?              @unique
+  passwordHash        String
+  role                String               @default("PATIENT") // PATIENT, DOCTOR, PHARMACIST, LAB_TECHNICIAN, ADMIN
+  name                String
+  isActive            Boolean              @default(true)
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+
+  patientProfile      PatientProfile?
+  practitionerProfile PractitionerProfile?
+  notifications       Notification[]
+  auditEvents         AuditEvent[]
+
+  @@index([role])
+  @@index([email])
+}
+
+model PatientProfile {
+  id                  String            @id @default(cuid())
+  userId              String            @unique
+  user                User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  abhaNumber          String            @unique // 14-digit format: XX-XXXX-XXXX-XXXX
+  abhaAddress         String            @unique // username@abdm
+  gender              String            // MALE, FEMALE, OTHER
+  dateOfBirth         DateTime
+  bloodGroup          String?           // e.g. O+, A+, B+
+  addressLine         String?
+  district            String?
+  state               String?
+  pincode             String?
+  emergencyContact    String?
+  aadhaarHashSimulated String?          // SIMULATED: Never store raw Aadhaar
+  
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+
+  careContexts        CareContext[]
+  healthRecords       HealthRecord[]
+  consentRequests     ConsentRequest[]
+  prescriptions       Prescription[]
+  labOrders           LabOrder[]
+  dispenses           Dispense[]
+
+  @@index([abhaNumber])
+  @@index([abhaAddress])
+}
+
+model PractitionerProfile {
+  id                  String            @id @default(cuid())
+  userId              String            @unique
+  user                User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  hprId               String            @unique // Healthcare Professionals Registry ID
+  registrationNumber  String            // State/National Council Registration No
+  medicalCouncil      String            // e.g. Punjab Medical Council, Delhi Medical Council
+  specialty           String            // General Medicine, Cardiology, Pediatrics, etc.
+  qualification       String            // MBBS, MD, MS, etc.
+  institutionId       String?
+  institution         Institution?      @relation(fields: [institutionId], references: [id], onDelete: SetNull)
+  isVerified          Boolean           @default(false)
+  
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+
+  raisedConsents      ConsentRequest[]
+  authoredRecords     HealthRecord[]
+  prescriptions       Prescription[]
+  orderedLabs         LabOrder[]
+
+  @@index([hprId])
+}
+
+// -------------------------------------------------------------
+// INSTITUTIONS & CARE CONTEXTS
+// -------------------------------------------------------------
+model Institution {
+  id                  String            @id @default(cuid())
+  hfrId               String            @unique // Health Facility Registry ID
+  name                String
+  type                String            // HOSPITAL, CLINIC, DIAGNOSTIC_LAB, PHARMACY
+  district            String
+  state               String
+  contactEmail        String?
+  contactPhone        String?
+  isActive            Boolean           @default(true)
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+
+  practitioners       PractitionerProfile[]
+  careContexts        CareContext[]
+  healthRecords       HealthRecord[]
+  dispenses           Dispense[]
+  labOrders           LabOrder[]
+  consentRequests     ConsentRequest[]
+
+  @@index([type])
+  @@index([hfrId])
+  @@index([state])
+}
+
+model CareContext {
+  id                  String            @id @default(cuid())
+  contextReference    String            // Hospital reference code, e.g. "VISIT-2026-081"
+  displayDescription  String            // e.g. "Cardiology OPD Consultation"
+  patientId           String
+  patient             PatientProfile    @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  institutionId       String
+  institution         Institution       @relation(fields: [institutionId], references: [id], onDelete: Restrict)
+  
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+
+  records             HealthRecord[]
+  prescriptions       Prescription[]
+  labOrders           LabOrder[]
+
+  @@unique([institutionId, contextReference])
+  @@index([patientId])
+}
+
+// -------------------------------------------------------------
+// HEALTH RECORDS & ENCRYPTED FHIR
+// -------------------------------------------------------------
+model HealthRecord {
+  id                  String            @id @default(cuid())
+  recordType          String            // Prescription, DiagnosticReport, OPConsultation, DischargeSummary, ImmunizationRecord, HealthDocument
+  title               String
+  recordDate          DateTime
+  
+  // Encrypted FHIR R4 JSON bundle (AES-256-GCM)
+  encryptedFhirData   String
+  metadataJson        String?           // Unencrypted searchable tags
+  
+  patientId           String
+  patient             PatientProfile    @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  institutionId       String
+  institution         Institution       @relation(fields: [institutionId], references: [id], onDelete: Restrict)
+  careContextId       String?
+  careContext         CareContext?      @relation(fields: [careContextId], references: [id], onDelete: SetNull)
+  practitionerId      String?
+  practitioner        PractitionerProfile? @relation(fields: [practitionerId], references: [id], onDelete: SetNull)
+
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+
+  @@index([patientId, recordType])
+  @@index([institutionId])
+  @@index([recordDate])
+}
+
+// -------------------------------------------------------------
+// ABDM CONSENT MANAGER
+// -------------------------------------------------------------
+model ConsentRequest {
+  id                  String            @id @default(cuid())
+  requestId           String            @unique // ABDM Request UUID
+  purpose             String            @default("CAREMGT") // CAREMGT, BTG, PUBHLTH, HPAYMT
+  status              String            @default("REQUESTED") // REQUESTED, GRANTED, DENIED, EXPIRED, REVOKED
+  
+  hiTypes             String            // e.g. "Prescription,DiagnosticReport,OPConsultation"
+  dateRangeFrom       DateTime
+  dateRangeTo         DateTime
+  expiryDate          DateTime
+  
+  isBreakGlass        Boolean           @default(false)
+  breakGlassReason    String?
+
+  patientId           String
+  patient             PatientProfile    @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  requesterId         String
+  requester           PractitionerProfile @relation(fields: [requesterId], references: [id], onDelete: Restrict)
+  requesterInstId     String
+  requesterInst       Institution       @relation(fields: [requesterInstId], references: [id], onDelete: Restrict)
+
+  artefact            ConsentArtefact?
+  
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+
+  @@index([patientId, status])
+  @@index([requesterId])
+}
+
+model ConsentArtefact {
+  id                  String            @id @default(cuid())
+  artefactId          String            @unique // ABDM Artefact UUID
+  consentRequestId    String            @unique
+  consentRequest      ConsentRequest    @relation(fields: [consentRequestId], references: [id], onDelete: Cascade)
+
+  signature           String            // Cryptographic digital signature simulation
+  grantedHiTypes      String            // Types actually approved by patient
+  grantedAt           DateTime          @default(now())
+  validUntil          DateTime
+  isRevoked           Boolean           @default(false)
+  revokedAt           DateTime?
+
+  createdAt           DateTime          @default(now())
+
+  @@index([artefactId])
+  @@index([isRevoked])
+}
+
+// -------------------------------------------------------------
+// PHARMACY & LAB OPERATIONS
+// -------------------------------------------------------------
+model Prescription {
+  id                  String            @id @default(cuid())
+  prescriptionCode    String            @unique // e.g. RX-2026-98124
+  patientId           String
+  patient             PatientProfile    @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  doctorId            String
+  doctor              PractitionerProfile @relation(fields: [doctorId], references: [id], onDelete: Restrict)
+  careContextId       String?
+  careContext         CareContext?      @relation(fields: [careContextId], references: [id], onDelete: SetNull)
+
+  diagnosis           String
+  medicationsJson     String            // JSON list of medicines, dosage, frequency, duration
+  instructions        String?
+  isDispensed         Boolean           @default(false)
+
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+
+  dispenses           Dispense[]
+
+  @@index([patientId])
+  @@index([prescriptionCode])
+}
+
+model Dispense {
+  id                  String            @id @default(cuid())
+  prescriptionId      String
+  prescription        Prescription      @relation(fields: [prescriptionId], references: [id], onDelete: Restrict)
+  patientId           String
+  patient             PatientProfile    @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  pharmacyId          String
+  pharmacy            Institution       @relation(fields: [pharmacyId], references: [id], onDelete: Restrict)
+  dispensedBy         String            // Pharmacist user name or ID
+
+  batchNumber         String
+  status              String            @default("DISPENSED") // DISPENSED, PARTIALLY_DISPENSED, CANCELLED
+  itemsDispensedJson  String            // Details of items and quantities fulfilled
+  notes               String?
+
+  dispensedAt         DateTime          @default(now())
+
+  @@index([prescriptionId])
+  @@index([patientId])
+}
+
+model LabOrder {
+  id                  String            @id @default(cuid())
+  orderNumber         String            @unique // e.g. LAB-2026-4431
+  patientId           String
+  patient             PatientProfile    @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  doctorId            String
+  doctor              PractitionerProfile @relation(fields: [doctorId], references: [id], onDelete: Restrict)
+  labId               String
+  lab                 Institution       @relation(fields: [labId], references: [id], onDelete: Restrict)
+  careContextId       String?
+  careContext         CareContext?      @relation(fields: [careContextId], references: [id], onDelete: SetNull)
+
+  testNames           String            // e.g. "Complete Blood Count, Lipid Profile"
+  clinicalNotes       String?
+  status              String            @default("ORDERED") // ORDERED, IN_PROGRESS, COMPLETED, CANCELLED
+
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+
+  report              LabReport?
+
+  @@index([patientId])
+  @@index([labId])
+}
+
+model LabReport {
+  id                  String            @id @default(cuid())
+  labOrderId          String            @unique
+  labOrder            LabOrder          @relation(fields: [labOrderId], references: [id], onDelete: Cascade)
+
+  resultsJson         String            // Structured parameters: parameter, value, unit, referenceRange, isAbnormal
+  technicianNotes     String?
+  hasAbnormalValues   Boolean           @default(false)
+  pdfReportUrl        String?           // Local/cloud uploaded file path
+  reportedAt          DateTime          @default(now())
+
+  createdAt           DateTime          @default(now())
+}
+
+// -------------------------------------------------------------
+// NOTIFICATIONS & OTP
+// -------------------------------------------------------------
+model Notification {
+  id                  String            @id @default(cuid())
+  userId              String
+  user                User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title               String
+  message             String
+  link                String?
+  isRead              Boolean           @default(false)
+  category            String            @default("GENERAL") // CONSENT, RECORD, SYSTEM, DISPENSE
+
+  createdAt           DateTime          @default(now())
+
+  @@index([userId, isRead])
+}
+
+model OtpSession {
+  id                  String            @id @default(cuid())
+  identifier          String            // Phone or Email or Aadhaar simulation string
+  otpHash             String
+  expiresAt           DateTime
+  attempts            Int               @default(0)
+  isVerified          Boolean           @default(false)
+  purpose             String            @default("LOGIN") // LOGIN, REGISTER_ABHA, LINK_CARE_CONTEXT
+
+  createdAt           DateTime          @default(now())
+
+  @@index([identifier])
+}
+
+// -------------------------------------------------------------
+// CRYPTOGRAPHIC HASH-CHAINED AUDIT TRAIL
+// -------------------------------------------------------------
+model AuditEvent {
+  id                  Int               @id @default(autoincrement())
+  sequenceNumber      Int               @default(1)
+  timestamp           DateTime          @default(now())
+  
+  actorId             String?
+  actor               User?             @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  actorRole           String
+  actorIp             String?
+  
+  action              String            // e.g. "RECORD_VIEW", "CONSENT_GRANT", "BREAK_GLASS", "DISPENSE"
+  resourceType        String            // "HealthRecord", "ConsentRequest", etc.
+  resourceId          String?
+  detailsJson         String?
+  
+  // Hash-Chained Verification: SHA-256(prevHash + timestamp + actorRole + action + resourceType + resourceId)
+  previousHash        String
+  currentHash         String
+
+  @@index([sequenceNumber])
+  @@index([actorId])
+  @@index([action])
+  @@index([timestamp])
+}
