@@ -91,6 +91,13 @@ Executes all 18 test cases across FHIR builders, RBAC matrix, AES-256-GCM crypto
 npm run build
 ```
 
+### 7. Cloud Deployment (Netlify)
+The repository includes a ready-to-deploy `netlify.toml` and `@netlify/plugin-nextjs`:
+1. Connect repository in Netlify Dashboard: **`Nikhilmanth/abha-connect`**.
+2. **Build command**: `npm run build` (auto-executes Prisma client generation, schema sync, seed data population, and Next.js App Router build).
+3. **Publish directory**: `.next`.
+4. The serverless layer automatically replicates the database to `/tmp/dev.db` for writable sessions, consents, and cryptographic audit logs.
+
 ---
 
 ## 📁 Repository Directory Structure

@@ -102,3 +102,26 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.7);
 }
+
+/* -------------------------------------------------------------
+ * NETLIFY WATERMARK & BADGE SUPPRESSION
+ * Strictly hides any injected Netlify badges, snippets, or watermarks
+ * ------------------------------------------------------------- */
+#netlify-badge,
+.netlify-badge,
+[data-netlify-badge],
+.netlify-badge-container,
+a[href*="netlify.com"][class*="badge"],
+a[href*="netlify.app"][class*="badge"],
+div[class*="netlify-badge"],
+div[id*="netlify-badge"],
+iframe[src*="netlify"] {
+  display: none !important;
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+  position: absolute !important;
+  top: -9999px !important;
+  left: -9999px !important;
+}
+
